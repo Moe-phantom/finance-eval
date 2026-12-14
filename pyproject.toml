@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "finance-eval"
+version = "0.4.0"
+description = "Hypothesis-testing and leakage-audit harness for the Mantis finance vertical"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "scipy", "scikit-learn"]
+
+[project.optional-dependencies]
+mcp = ["mcp"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["finance_eval"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: Monte Carlo calibration tests (deselect with -m 'not slow')"]

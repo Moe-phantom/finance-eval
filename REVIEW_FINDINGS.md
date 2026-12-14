@@ -1,5 +1,11 @@
 # finance-eval: review findings
 
+> **Status (v4):** findings 1.1–1.3, 2.1–2.5 and section 3 are fixed, each with a
+> regression test in `tests/test_core.py`. 1.2 calibration after the fix:
+> `review/calibration.py` (all no-skill scenarios at or below 0.03). The scripts in
+> `review/` other than `calibration.py` show the pre-v4 behaviour; some call the
+> old API on purpose.
+
 Scope: rigorous statistical audit, reproduction of every README claim, adversarial
 leakage testing, and a gap analysis against established methods. Findings are ranked
 by how badly they could mislead someone quoting a number from this harness.

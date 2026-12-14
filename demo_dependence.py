@@ -48,27 +48,27 @@ if __name__ == "__main__":
     print("=" * 78)
     print("1. CROSS-SECTIONAL DEPENDENCE  (400 days x 20 tickers, one market factor)")
     print("=" * 78)
-    dates, y = market_panel()
-    pred = RNG.choice([-1.0, 1.0], size=y.size)
-    base = np.ones_like(y)
+    # averaged over seeds: a single seed's CI width is noisy enough to suggest
+    # block length matters here when it does not
+    w_iid, w_date, w_blk = [], [], []
+    for _ in range(10):
+        dates, y = market_panel()
+        pred = RNG.choice([-1.0, 1.0], size=y.size)
+        base = np.ones_like(y)
+        diff = (np.sign(y) == pred).astype(int) - (np.sign(y) == base).astype(int)
+        w_iid.append(2 * 1.96 * np.sqrt(diff.var() / len(y)))   # what binomtest implies
+        w_date.append(ci_width(dates, y, pred, base, 1, 1))
+        w_blk.append(ci_width(dates, y, pred, base, 10, 1))
+    w_iid, w_date, w_blk = map(np.mean, (w_iid, w_date, w_blk))
 
-    hits_m = (np.sign(y) == pred)
-    hits_b = (np.sign(y) == base)
-    diff = hits_m.astype(int) - hits_b.astype(int)
-    n = len(y)
-
-    # what the binomial test implicitly assumes
-    se_iid = np.sqrt(diff.var() / n)
-    w_iid = 2 * 1.96 * se_iid
-    w_date = ci_width(dates, y, pred, base, 1, 1)
-    w_blk = ci_width(dates, y, pred, base, 10, 1)
-
-    print(f"  observations: {n:,} rows across {N_DAYS} dates")
+    print(f"  observations: {len(y):,} rows across {N_DAYS} dates (mean of 10 panels)")
     print(f"  CI width assuming iid rows (what binomtest implies): {w_iid:.4f}")
     print(f"  CI width, date resampling  (L=1) :                   {w_date:.4f}"
           f"   ({w_date/w_iid:.1f}x wider)")
     print(f"  CI width, block resampling (L=10):                   {w_blk:.4f}"
           f"   ({w_blk/w_iid:.1f}x wider)")
+    print("\n  => resampling whole dates is what fixes cross-sectional dependence;")
+    print("     with no serial dependence, longer blocks do not widen the interval.")
     print("\n  => treating rows as independent understates uncertainty.")
 
     print("\n" + "=" * 78)
