@@ -9,3 +9,5 @@ data/
 *.parquet
 *.zip
 __pycache__/
+*.egg-info/
+*.sqlite
