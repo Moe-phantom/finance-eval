@@ -120,7 +120,8 @@ def _summary(result, tier, m, alpha_adj, blockers) -> str:
         what = f"estimate {inf['estimate']:+.4g}"
     cons = result.get("consistency")
     cons_txt = f", same sign in {cons:.0%} of periods" if cons == cons and cons is not None else ""
-    tail = f" {m} hypotheses tested on this data; bar p < {alpha_adj:.2g}."
+    tail = (f" {m} hypothes{'is' if m == 1 else 'es'} tested on this data; "
+            f"bar p < {alpha_adj:.2g}.")
     why = ""
     if tier != "supported" and blockers:
         why = " Held back: " + blockers[0] + "."

@@ -13,6 +13,9 @@ dependencies = ["numpy", "pandas", "scipy", "scikit-learn"]
 mcp = ["mcp"]
 test = ["pytest"]
 
+[project.scripts]
+finance-eval-mcp = "finance_eval.mcp_server:main"
+
 [tool.setuptools]
 packages = ["finance_eval"]
 
