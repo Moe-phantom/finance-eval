@@ -62,7 +62,7 @@ __all__ = [
     "SplitSpec", "chronological_split",
     "to_returns", "level_warning",
     "DirectionalResult", "directional_accuracy",
-    "optimal_block_length", "grouped_t_test",
+    "optimal_block_length", "grouped_t_test", "dependent_mean_test",
     "BootstrapResult", "bootstrap_edge", "benchmark_table",
     "fit_scaler_on_train", "verify_scaler_fitted_on_train",
     "feature_target_leak_check",
@@ -551,6 +551,48 @@ def bootstrap_edge(
     if n_dates < 20:
         raise ValueError(f"need >= 20 distinct test dates, got {n_dates}")
 
+    t = dependent_mean_test(codes, diff, horizon=horizon, mean_block_len=mean_block_len,
+                            n_boot=n_boot, alpha=alpha, seed=seed,
+                            robust_groups=robust_groups)
+    return BootstrapResult(
+        baseline=baseline_name,
+        model_accuracy=float(hit_m.mean()),
+        baseline_accuracy=float(hit_b.mean()),
+        edge=t["estimate"],
+        ci_low=t["ci_low"], ci_high=t["ci_high"],
+        share_edge_le_zero=t["share_le_zero"],
+        n_obs=int(yt.size), n_dates=n_dates,
+        mean_block_len=t["mean_block_len"], n_boot=n_boot,
+        robust_ci_low=t["robust_ci_low"], robust_ci_high=t["robust_ci_high"],
+        robust_p_one_sided=t["robust_p_one_sided"], robust_groups=t["robust_groups"],
+        effective_blocks=t["effective_blocks"], notes=t["notes"],
+    )
+
+
+def dependent_mean_test(date_codes, values, *, horizon: int = 1,
+                        mean_block_len: float | None = None, n_boot: int = 1000,
+                        alpha: float = 0.05, seed: int = 0,
+                        robust_groups: int = 4) -> dict:
+    """Inference on the mean of `values` whose rows are grouped by date.
+
+    date_codes : integer date index per row, 0..n_dates-1 in time order.
+    Rows of one date are resampled together (cross-sectional dependence);
+    dates are resampled in stationary blocks (serial dependence). A grouped
+    t-test on `robust_groups` contiguous date groups runs alongside.
+
+    `significant_positive` / `significant_negative` require both intervals to
+    exclude zero on that side. Used by bootstrap_edge (hit differences), the
+    signal test (daily IC) and the event study (per-event effects).
+    """
+    codes = np.asarray(date_codes, dtype=np.int64)
+    v = np.asarray(values, dtype=float)
+    _check_lengths(date_codes=codes, values=v)
+    if not np.isfinite(v).all():
+        raise ValueError("values must be finite; drop missing rows first")
+    n_dates = int(codes.max()) + 1 if codes.size else 0
+    if n_dates < 20:
+        raise ValueError(f"need >= 20 distinct dates, got {n_dates}")
+
     order = np.argsort(codes, kind="mergesort")
     counts = np.bincount(codes, minlength=n_dates)
     ptr = np.concatenate([[0], np.cumsum(counts)])[:-1]
@@ -559,52 +601,52 @@ def bootstrap_edge(
     if mean_block_len:
         L = float(mean_block_len)
     else:
-        daily = np.bincount(codes, weights=diff, minlength=n_dates) / np.maximum(counts, 1)
+        present = counts > 0
+        daily = (np.bincount(codes, weights=v, minlength=n_dates)[present]
+                 / counts[present])
         L = max(float(2 * horizon), optimal_block_length(daily), 2.0)
     eff_blocks = n_dates / L
     if eff_blocks < MIN_EFFECTIVE_BLOCKS:
         notes.append(
             f"only {eff_blocks:.1f} effective blocks (n_dates={n_dates}, block "
             f"length={L:.1f}); the bootstrap interval is unreliable. Use more "
-            "test dates or a shorter horizon."
+            "dates or a shorter horizon."
         )
 
     rng = np.random.default_rng(seed)
-    edges = np.empty(n_boot)
+    means = np.empty(n_boot)
     for b in range(n_boot):
         di = _date_block_indices(n_dates, L, rng)
         lens = counts[di]
         total = int(lens.sum())
         if total == 0:
-            edges[b] = 0.0
+            means[b] = 0.0
             continue
         base_ptr = np.repeat(ptr[di], lens)
         within = np.arange(total) - np.repeat(np.cumsum(lens) - lens, lens)
-        obs = order[base_ptr + within]
-        edges[b] = hit_m[obs].mean() - hit_b[obs].mean()
-    lo, hi = np.percentile(edges, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+        means[b] = v[order[base_ptr + within]].mean()
+    lo, hi = np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
 
     K = int(robust_groups)
-    gt = grouped_t_test(codes, diff, n_groups=K, alpha=alpha)
+    gt = grouped_t_test(codes, v, n_groups=K, alpha=alpha)
     if n_dates / K < 2 * horizon:
         notes.append(
             f"grouped t-test groups span {n_dates / K:.1f} dates, under "
             f"2 x horizon={2 * horizon}; overlapping labels make groups dependent."
         )
-
-    return BootstrapResult(
-        baseline=baseline_name,
-        model_accuracy=float(hit_m.mean()),
-        baseline_accuracy=float(hit_b.mean()),
-        edge=float(diff.mean()),
-        ci_low=float(lo), ci_high=float(hi),
-        share_edge_le_zero=float((edges <= 0).mean()),
-        n_obs=int(yt.size), n_dates=n_dates,
-        mean_block_len=L, n_boot=n_boot,
-        robust_ci_low=gt["ci_low"], robust_ci_high=gt["ci_high"],
-        robust_p_one_sided=gt["p_one_sided"], robust_groups=K,
-        effective_blocks=float(eff_blocks), notes=notes,
-    )
+    est = float(v.mean())
+    return {
+        "estimate": est,
+        "ci_low": float(lo), "ci_high": float(hi),
+        "robust_ci_low": gt["ci_low"], "robust_ci_high": gt["ci_high"],
+        "robust_p_one_sided": gt["p_one_sided"],
+        "robust_groups": K, "group_means": gt["group_means"],
+        "significant_positive": bool(lo > 0 and gt["ci_low"] > 0),
+        "significant_negative": bool(hi < 0 and gt["ci_high"] < 0),
+        "share_le_zero": float((means <= 0).mean()),
+        "mean_block_len": L, "effective_blocks": float(eff_blocks),
+        "n_obs": int(v.size), "n_dates": n_dates, "alpha": alpha, "notes": notes,
+    }
 
 
 def benchmark_table(
@@ -615,7 +657,8 @@ def benchmark_table(
 ) -> pd.DataFrame:
     """Run the model against a suite of baselines through one pipeline.
 
-    Built-in: always_up, always_down, coin_flip. Pass previous-day sign or a
+    Built-in: always_up, always_down, coin_flip (reported, never chosen as
+    strongest). Pass previous-day sign or a
     momentum rule via extra_baselines (they need panel structure the harness
     does not have). Every baseline is scored on the same rows: a row where
     any baseline is missing is dropped for all.
@@ -655,11 +698,17 @@ def benchmark_table(
             "boot_excl_0": r.ci_excludes_zero,
             "robust_excl_0": r.robust_excludes_zero,
             "excludes_0": r.significant,
+            "robust_p": r.robust_p_one_sided,
         })
     tbl = pd.DataFrame(rows).sort_values("baseline_acc", ascending=False,
                                          ignore_index=True)
+    # A random baseline (coin_flip) cannot beat the better constant rule in
+    # expectation; it can only top the table by luck, and comparing against
+    # it adds its own noise. The strongest baseline is chosen among the
+    # deterministic ones: built-in constants and caller-supplied rules.
     tbl["strongest"] = False
-    tbl.loc[0, "strongest"] = True          # highest baseline accuracy
+    eligible = tbl.index[tbl["baseline"] != "coin_flip"]
+    tbl.loc[eligible[0], "strongest"] = True   # highest deterministic baseline
     tbl.attrs["notes"] = notes
     return tbl
 
@@ -691,6 +740,8 @@ def benchmark_verdict(tbl: pd.DataFrame) -> dict:
     }
     if "robust_ci_low" in tbl.columns:
         out["robust_ci"] = (float(row["robust_ci_low"]), float(row["robust_ci_high"]))
+    if "robust_p" in tbl.columns:
+        out["robust_p_one_sided"] = float(row["robust_p"])
     return out
 
 
