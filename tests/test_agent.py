@@ -109,3 +109,43 @@ def test_mcp_server_lists_and_calls_tools(files, tmp_path, monkeypatch):
     assert "supported" in text
     with pytest.raises(ValueError, match="outside"):
         mcp_server._resolve("/etc/passwd")
+
+
+@pytest.fixture(scope="module")
+def lagged(tmp_path_factory):
+    """Quarterly scores stamped at period end but published 30 trading days later."""
+    rng = np.random.default_rng(3)
+    n, k = 600, 20
+    days = pd.bdate_range("2018-01-01", periods=n)
+    R = rng.normal(0, .01, (n, 1)) + rng.normal(0, .015, (n, k))
+    score, filed = np.zeros((n, k)), np.empty(n, dtype=object)
+    for s in range(0, n, 63):
+        score[s:s + 63] = R[s + 1:s + 31].sum(0) if s + 31 <= n else rng.normal(0, .05, k)
+        filed[s:s + 63] = days[min(s + 30, n - 1)]
+    filed = [max(days[t], filed[t]) for t in range(n)]
+    df = pd.DataFrame({"date": np.repeat(days, k), "ticker": np.tile([f"S{j}" for j in range(k)], n),
+                       "close": (40 * np.exp(np.cumsum(R, 0))).ravel(), "score": score.ravel(),
+                       "filed": np.repeat(filed, k)})
+    path = tmp_path_factory.mktemp("lag") / "lagged.csv"
+    df.to_csv(path, index=False)
+    return path
+
+
+def test_applied_publication_lag_resolves_the_check(lagged):
+    out = agent.test_hypothesis(lagged, hypothesis="score predicts", test="signal_return",
+                                signal_col="score", direction="positive", published_col="filed",
+                                n_boot=200)
+    assert out["params"]["signal_lag"] >= 30
+    dc = out["data_check"]
+    assert dc["raw_status"] == "FAIL" and dc["status"] != "FAIL" and dc["resolved"]
+    assert not any("data failed checks" in r for r in out["verdict"]["reasons"])
+    assert out["verdict"]["tier"] == "not_supported"        # no effect once lagged
+
+
+def test_publication_lag_not_applied_still_blocks(lagged):
+    out = agent.test_hypothesis(lagged, hypothesis="score predicts, as stamped",
+                                test="signal_return", signal_col="score", direction="positive",
+                                published_col="filed", signal_lag=0, n_boot=200)
+    assert out["data_check"]["status"] == "FAIL"
+    assert out["verdict"]["tier"] == "not_supported"
+    assert "data failed checks" in out["verdict"]["reasons"][0]

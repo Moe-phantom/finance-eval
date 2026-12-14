@@ -159,10 +159,23 @@ def test_hypothesis(
                      published_col=published_col, market_tz=market_tz)
     report = rep.to_dict()
     schema = rep.schema
-    issues = [f"{c['check']}: {c['detail']}" for c in rep.checks
-              if c["status"] in ("FAIL", "WARN")]
-    data_block = {"status": rep.status, "schema": schema, "summary": rep.summary,
-                  "issues": issues}
+    lag_used = rep.suggested_signal_lag if signal_lag is None else int(signal_lag)
+    failures, warnings, resolved = [], [], []
+    for c in rep.checks:
+        text = f"{c['check']}: {c['detail']}"
+        if (c["status"] == "FAIL" and test == "signal_return"
+                and c.get("suggested_signal_lag") and lag_used >= c["suggested_signal_lag"]):
+            # the publication delay is handled by lagging the signal
+            resolved.append(f"{c['check']}: publication delay of {c['suggested_signal_lag']} "
+                            f"observation dates handled by testing with signal_lag={lag_used}")
+        elif c["status"] == "FAIL":
+            failures.append(text)
+        elif c["status"] == "WARN":
+            warnings.append(text)
+    data_status = "FAIL" if failures else ("WARN" if warnings or resolved else "PASS")
+    issues = failures + warnings
+    data_block = {"status": data_status, "raw_status": rep.status, "schema": schema,
+                  "summary": rep.summary, "issues": issues, "resolved": resolved}
     dates_ok = any(c["check"].startswith("Dates parse") and c["status"] == "PASS"
                    for c in rep.checks)
     if not dates_ok:
@@ -176,7 +189,6 @@ def test_hypothesis(
     led = _open_ledger(ledger)
     m = (led.family_size(dataset_id) if led else 0) + 1
 
-    lag_used = rep.suggested_signal_lag if signal_lag is None else int(signal_lag)
     params = {"horizon": horizon, "direction": direction, "signal_col": signal_col,
               "signal_lag": lag_used, "window": list(window), "benchmark": benchmark,
               "alpha": alpha}
@@ -211,8 +223,12 @@ def test_hypothesis(
                             "data_check": data_block,
                             "note": "nothing was recorded; fix the input and retry"})
 
-    verdict = make_verdict(result, family_size=m, alpha=alpha, data_status=rep.status,
-                           data_issues=issues)
+    if data_status == "FAIL":
+        verdict = make_verdict(result, family_size=m, alpha=alpha, data_status="FAIL",
+                               data_issues=failures, data_warnings=warnings + resolved)
+    else:
+        verdict = make_verdict(result, family_size=m, alpha=alpha, data_status=data_status,
+                               data_issues=warnings + resolved)
     test_id = None
     if led:
         test_id = led.record(dataset_id=dataset_id, test_type=test, result=_clean_json(result),
