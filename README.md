@@ -11,11 +11,15 @@ pipeline is clean, and this harness cannot establish that a model has economic v
 
 | File | Purpose |
 |---|---|
-| `finance_eval.py` | The harness |
-| `test_changes.py` | 14 tests verifying each v2 change behaves as claimed |
+| `finance_eval/core.py` | The harness: split, targets, inference, audit |
+| `tests/` | pytest suite: original tests plus one regression test per review finding |
+| `review/` | Scripts behind every number in `REVIEW_FINDINGS.md`; `calibration.py` is the Monte Carlo study |
+| `REVIEW_FINDINGS.md` | Review that motivated v4 |
 | `demo_leak_catalog.py` | Which bug produces which inflated number |
 | `demo_dependence.py` | Why the binomial test was wrong; what block length does |
 | `demo_leakage.py` | End-to-end clean vs conventional comparison |
+
+Run the tests with `pytest` (add `-m "not slow"` to skip the Monte Carlo test).
 
 ## Quickstart
 
@@ -36,10 +40,15 @@ print(tbl)
 print(benchmark_verdict(tbl))       # verdict is vs the STRONGEST baseline only
 
 print(audit(df["date"].iloc[tr], df["date"].iloc[te], y[te], spec,
+            all_dates=df["date"],                       # needed for the purge gap
             target_groups=df["ticker"].iloc[te],
-            scaler=scaler, X=X, train_idx=tr,          # VERIFIED
-            universe_is_point_in_time=True))           # ASSERTED
+            scaler=scaler, X=X, train_idx=tr, test_idx=te,
+            y_pred=pred, pred_kind="direction",
+            universe_is_point_in_time=True))            # ASSERTED
 ```
+
+Any check whose inputs are missing is listed as **NOT RUN** and the audit is
+reported as incomplete.
 
 ## Reporting standard
 
@@ -51,6 +60,45 @@ model scored 0.5102 and beat both always_down and coin_flip with intervals exclu
 zero, while failing against always_up (0.5203). Only the hardest baseline carries
 information.
 
+## What changed in v4
+
+Every change below has a regression test in `tests/test_core.py` and the evidence in
+`REVIEW_FINDINGS.md`.
+
+**Purge-gap check fixed.** It measured the gap only among dates present in train or
+test, so it always read 0. It failed every correctly purged split with horizon > 1 and
+passed unpurged ones. It now counts the gap in `all_dates` and is NOT RUN without it.
+
+**Significance needs two tests to agree.** Under regime-like dependence, the block
+bootstrap alone called no-skill models significant 21% of the time (nominal 2.5%).
+`excludes_0` and `beats_strongest` now also require a grouped t-test on 4 contiguous
+date groups (Ibragimov & Müller 2010). Block length is data-driven (Politis & White),
+never below 2 × horizon. Measured false "beats" rates (`review/calibration.py`):
+
+| no-skill scenario | bootstrap only | v4 |
+|---|---|---|
+| iid series | 0.018 | 0.005 |
+| 20-ticker panel, market factor | 0.030 | 0.010 |
+| panel, market-timing model | 0.033 | 0.003 |
+| overlapping h=20 labels | 0.050 | 0.020 |
+| regime drift, persistent model | **0.210** | 0.030 |
+| 25 dates | 0.035 | 0.010 |
+
+The price is power. A model with true accuracy 0.60 over 750 days is detected 71% of
+the time (bootstrap alone: 97.5%). This is deliberate: the harness prefers missing a
+weak effect to reporting a false one.
+
+**The audit catches target leaks.** It now flags features that are near-copies of the
+target and edges too large to be plausible for return prediction. The off-by-one
+window (accuracy 0.994), which previously passed, now fails both checks.
+
+**Smaller fixes.** The level heuristic subsamples at the label horizon (40- and 60-day
+return targets were flagged as price levels) and sorts by date. The panel check catches
+duplicate (group, date) rows. The scaler check compares `transform()` output, so it
+covers PCA, imputers and sklearn Pipelines. Lengths are validated everywhere.
+`to_returns` rejects duplicate dates. Abstentions are reported as `coverage`. Baselines
+share one observation mask.
+
 ## What changed in v2
 
 **Tier A — correctness.** `to_returns` computes within ticker groups and sorts by
@@ -60,8 +108,8 @@ panel, making it meaningless there). An empty audit no longer reports success.
 `directional_accuracy` requires an explicit `pred_kind`; passing probabilities as
 directions now raises instead of silently scoring everything in [0,1] as "up" —
 measured effect on a test case: 0.67 accuracy from nothing. The purge gap is counted
-in observation dates, not calendar days; on a business-day series with horizon=5 the
-old check saw an 8-day calendar gap where there were 0 observation dates.
+in observation dates, not calendar days. (The v2 note here said a horizon=5 split had
+"0 observation dates" of gap. That figure was the v2 bug itself: there were 5. Fixed in v4.)
 
 **Tier B — inference.** The binomial test is replaced by a stationary block bootstrap
 (Politis–Romano) resampling contiguous blocks of dates, paired against a baseline
