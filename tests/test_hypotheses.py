@@ -175,3 +175,12 @@ def test_ic_null_false_positive_rate_overlapping_horizon():
                                  np.tile(np.arange(k), n), horizon=h, n_boot=200, seed=s)
         hits.append(res["inference"]["significant"])
     assert np.mean(hits) <= 0.1
+
+
+def test_pre_event_significance_separates_drift_from_noise():
+    d, g, r, ed, eg, _ = make_event_panel(effect=0.0, pre=0.01)
+    res = event_reaction_test(d, g, r, ed, eg, window=(1, 3), pre_window=(-3, -1), n_boot=200)
+    assert res["effect"]["pre_event_significant"] is True
+    d, g, r, ed, eg, _ = make_event_panel(effect=0.01, pre=0.0)
+    res = event_reaction_test(d, g, r, ed, eg, window=(1, 3), pre_window=(-3, -1), n_boot=200)
+    assert res["effect"]["pre_event_significant"] is False

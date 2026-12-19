@@ -29,8 +29,10 @@ except ImportError:                     # mcp 1.x
 INSTRUCTIONS = (
     "Statistical tester for finance hypotheses. Call check_dataset first on new data. "
     "Use test_signal_hypothesis for 'variable X predicts future returns' and "
-    "test_event_hypothesis for 'returns react to events E'. "
-    + agent.AGENT_GUIDANCE
+    "test_event_hypothesis for 'returns react to events E'. To judge a trained model, "
+    "use certify_model; to forward-test it, register_model once and log_predictions "
+    "every period before outcomes are known. "
+    + agent.AGENT_GUIDANCE + " " + agent.CERTIFY_GUIDANCE
 )
 
 mcp = _Server(name="finance-eval", instructions=INSTRUCTIONS)
@@ -111,6 +113,52 @@ def review_hypothesis_family(dataset_id: str) -> dict:
     """List every hypothesis tested on a dataset and which earlier 'supported'
     findings still hold after counting all tests made since (Holm)."""
     return agent.review_family(dataset_id, _ledger_path())
+
+
+@mcp.tool()
+def certify_model(path: str, prediction_col: str = "", kind: str = "signal",
+                  direction: str = "positive", horizon: int = 1, cost_bps: float = 10.0,
+                  n_trials: int = 1, variant_cols: str = "", model_id: int = -1,
+                  artifact_path: str = "", date_col: str = "", group_col: str = "",
+                  price_col: str = "", return_col: str = "", market_tz: str = "",
+                  session: str = "") -> dict:
+    """Grade how good a model is: not_established, statistical_edge, backtest_validated
+    or forward_confirmed. prediction_col holds the model's out-of-sample predictions
+    (kind: signal, direction, probability, return_forecast or weights). cost_bps is the
+    one-way trading cost. n_trials: how many models or variants were tried; variant_cols
+    (comma-separated) holds the other variants' predictions. model_id: a registered
+    model whose logged predictions form the forward record."""
+    return agent.certify(
+        _resolve(path), prediction_col=_opt(prediction_col), kind=kind, direction=direction,
+        horizon=horizon, cost_bps=cost_bps, n_trials=n_trials,
+        variant_cols=_opt(variant_cols), registry=_ledger_path() if model_id >= 0 else None,
+        model_id=model_id if model_id >= 0 else None,
+        artifact=_resolve(artifact_path) if artifact_path else None,
+        date_col=_opt(date_col), group_col=_opt(group_col), price_col=_opt(price_col),
+        return_col=_opt(return_col), market_tz=_opt(market_tz), ledger=_ledger_path(),
+        session=_opt(session))
+
+
+@mcp.tool()
+def register_model(name: str, kind: str = "signal", spec_json: str = "{}",
+                   artifact_path: str = "", notes: str = "") -> dict:
+    """Freeze a model for forward testing: stores its specification and the SHA-256 of
+    its model file. Only predictions dated after today, logged on time, will count."""
+    import json
+    return agent.register_model(_ledger_path(), name, spec=json.loads(spec_json or "{}"),
+                                artifact=_resolve(artifact_path) if artifact_path else None,
+                                kind=kind, notes=notes)
+
+
+@mcp.tool()
+def log_predictions(model_id: int, path: str, prediction_col: str, date_col: str = "",
+                    group_col: str = "") -> dict:
+    """Append a registered model's predictions from a file. Each is time-stamped now; a
+    prediction for a date already past is kept but never counts. Logged values cannot
+    be changed."""
+    return agent.log_predictions(_ledger_path(), model_id, _resolve(path),
+                                 prediction_col=prediction_col, date_col=_opt(date_col),
+                                 group_col=_opt(group_col))
 
 
 def main(argv=None) -> None:

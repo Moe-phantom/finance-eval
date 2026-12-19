@@ -4,6 +4,10 @@ Mantis agents generate hypotheses about financial data. This package decides how
 evidence the data actually gives each one, and says so in a form an agent has to respect:
 **supported**, **weak** or **not supported**, with a one-sentence summary it can quote.
 
+It also grades trained models: `certify` builds the case that a model is good, from
+"statistical edge" up to "confirmed on data that arrived after it was frozen" (see
+[Is the model actually good?](#is-the-model-actually-good-certify)).
+
 It is built to stop the two ways exploratory agents produce false findings:
 
 - **Chance.** Try enough ideas on the same returns and one will "work". Every test is
@@ -55,9 +59,88 @@ FINANCE_EVAL_LEDGER=/var/mantis/ledger.sqlite FINANCE_EVAL_DATA_DIR=/var/mantis/
 ```
 
 Tools: `check_dataset`, `test_signal_hypothesis`, `test_event_hypothesis`,
-`review_hypothesis_family`. Data is passed as file paths (.csv, .parquet, .json); with
+`review_hypothesis_family`, `certify_model`, `register_model`, `log_predictions`. Data is passed as file paths (.csv, .parquet, .json); with
 `FINANCE_EVAL_DATA_DIR` set, paths outside it are refused. Add `--http` for
 streamable HTTP instead of stdio. Works with the `mcp` Python SDK 1.x and 2.x.
+
+## Is the model actually good? `certify`
+
+Refusing false findings is half the job. The other half is building a case that a model
+*is* good, strong enough to act on. No statistical test proves a model will keep working;
+what can be shown is a ladder of evidence, each rung harder to fake than the last:
+
+| Level | What it means | What it takes |
+|---|---|---|
+| `not_established` | Do not claim it works | Data failed its checks, or no out-of-sample edge |
+| `statistical_edge` | It predicts; not shown to make money | Pillar 1 |
+| `backtest_validated` | Earns money after costs in a careful backtest, beyond known factors and the search that found it | Pillars 1–4 |
+| `forward_confirmed` | Kept its edge on data that arrived after it was frozen | Pillars 1–5 |
+
+1. **Predictive.** Out-of-sample IC or directional edge (walk-forward, block bootstrap and
+   grouped t-test, plausibility cap), at the bar alpha / number of trials. Probability
+   forecasts must also beat the point-in-time base rate (Brier skill); return forecasts the
+   historical mean (Clark–West).
+2. **Economic.** Trade it: dollar-neutral, with costs, turnover and execution delay. The
+   **Deflated Sharpe ratio** of net returns must reach 0.95 given every strategy tried
+   (Bailey & López de Prado 2014), and the break-even cost must be at least twice the
+   assumed cost.
+3. **Novelty.** Alpha t-stat ≥ 3 (Harvey, Liu & Zhu 2016) after point-in-time market,
+   momentum, reversal and low-volatility factors built from the same data, plus any you
+   add. A momentum strategy in disguise fails here.
+4. **Robustness.** Positive net Sharpe in at least 3 of 4 subperiods and at twice the cost.
+   When the variants tried are supplied: probability of backtest overfitting < 0.5 (CSCV)
+   and Hansen's SPA test significant.
+5. **Forward.** Freeze the model (`register_model`: specification and SHA-256 of the model
+   file), then log its predictions as they are made (`log_predictions`: append-only,
+   time-stamped; a prediction logged after its own date never counts). After at least 60
+   forward periods, the predictive test must pass again and net returns must be positive
+   with PSR ≥ 0.95. If the model file no longer matches its hash, the forward record is void.
+
+```python
+from finance_eval.agent import certify, register_model, log_predictions
+
+out = certify("model_predictions.csv", prediction_col="lstm_score", kind="signal",
+              cost_bps=10, n_trials=12, variant_cols="lstm_v1,lstm_v2,lstm_v3",
+              ledger="mantis_ledger.sqlite")
+out["certification"]["level"]     # e.g. "backtest_validated"
+out["certification"]["summary"]   # one sentence with the numbers that matter
+out["certification"]["claim"]     # what may honestly be said
+
+m = register_model("mantis_ledger.sqlite", "lstm-v3", spec={...}, artifact="lstm_v3.pt")
+# every day, before the outcome is known:
+log_predictions("mantis_ledger.sqlite", m["id"], "today.csv", prediction_col="lstm_score")
+# after a quarter or more:
+certify("prices.csv", registry="mantis_ledger.sqlite", model_id=m["id"],
+        prediction_col="lstm_score", artifact="lstm_v3.pt")
+```
+
+`kind` is `signal`, `direction`, `probability`, `return_forecast` or `weights` (the model's
+own target positions). The pieces are usable on their own: `backtest`, `sharpe_stats`,
+`factor_alpha` (economic.py), `pbo`, `spa_test` (overfit.py), `probability_scores`,
+`return_forecast_scores` (forecast.py), `Registry` (registry.py).
+
+### How often each level is granted
+
+Monte Carlo, `review/calibration_certify.py` (1,000 days × 30 stocks, persistent signals,
+10 bps costs; share of runs reaching each level or higher):
+
+| Scenario | statistical_edge | backtest_validated | forward_confirmed |
+|---|---|---|---|
+| Worthless signal | 0.005 | 0.00 | 0.00 |
+| Best of 20 worthless signals, others hidden | 0.125 | 0.00 | 0.00 |
+| Best of 20 worthless signals, all 20 declared | 0.015 | 0.00 | 0.00 |
+| Weak real signal (β = 0.0004) | 0.775 | 0.15 | 0.00 |
+| Real signal (β = 0.0008) | 0.995 | 0.995 | 0.00 |
+| Real signal, edge persists, 250 forward days | 1.00 | 1.00 | 0.63 |
+| Real signal, edge stops at registration | 1.00 | 1.00 | 0.00 |
+
+(200 runs per scenario. Forward rows: the forward pillar is evaluated only in those two scenarios.)
+
+Worthless models never reach `backtest_validated`. A real edge that stops at registration
+never reaches `forward_confirmed`. Selection is the weak spot: when the best of 20
+worthless models is certified **without declaring the other 19**, it reaches
+`statistical_edge` 12.5% of the time; declared, 1.5%. Trials the tool is not told about
+cannot be corrected for, which is why the forward test exists.
 
 ## Verdict tiers
 
@@ -120,8 +203,14 @@ the time. The tool would rather miss a weak effect than report a false one.
 
 ## What it does not do
 
-- It does not show economic value: no transaction costs, P&L, Sharpe or drawdown yet.
-  A statistically real edge can still lose money after costs.
+- It cannot prove a model will keep working. `forward_confirmed` is the strongest
+  evidence available, not a guarantee: markets change, so keep logging and re-certifying.
+- It cannot correct for trials it is not told about. Declare every variant tried, or run
+  them through the ledger; otherwise only the forward test protects you.
+- Backtest predictions are taken to be out of sample (recorded as ASSERTED). Use
+  `walk_forward_predict` or the registry to make that verifiable.
+- Costs are a flat rate per unit of turnover; no market impact, borrow costs or capacity.
+  Factors are built from the panel itself; supply your own (`factors=`) for a standard set.
 - Data checks catch the common failures, not all of them. Point-in-time index
   membership, restated fundamentals and execution timing cannot be seen in a price
   file.
@@ -135,7 +224,12 @@ See `KNOWN_LIMITATIONS` in `finance_eval/core.py` for the full list.
 
 | File | Purpose |
 |---|---|
-| `finance_eval/agent.py` | `test_hypothesis`, `check_dataset`, `review_family`: the JSON API |
+| `finance_eval/agent.py` | `test_hypothesis`, `check_dataset`, `review_family`, `certify`, `register_model`, `log_predictions`: the JSON API |
+| `finance_eval/certify.py` | Evidence levels for a model, pillar by pillar |
+| `finance_eval/economic.py` | Cost-aware backtest, Probabilistic and Deflated Sharpe, factor alpha |
+| `finance_eval/overfit.py` | Probability of backtest overfitting (CSCV), Hansen SPA, White Reality Check |
+| `finance_eval/forecast.py` | Probability and return-forecast scoring against point-in-time benchmarks |
+| `finance_eval/registry.py` | Frozen models and append-only, time-stamped forward predictions |
 | `finance_eval/mcp_server.py` | MCP server exposing the API as tools |
 | `finance_eval/hypotheses.py` | Signal → return and event → reaction tests |
 | `finance_eval/data_checks.py` | Schema detection and data checks |
@@ -192,6 +286,21 @@ zero, while failing against always_up (0.5203). Only the hardest baseline carrie
 information.
 
 ## Changelog
+
+### v5
+
+Model certification (`certify`): evidence levels from `not_established` to
+`forward_confirmed`, built on five pillars. New modules: `economic.py` (cost-aware
+backtest, Probabilistic and Deflated Sharpe, point-in-time factors, Newey–West alpha),
+`overfit.py` (PBO by CSCV, Hansen SPA, White Reality Check), `forecast.py` (Brier skill
+and calibration, out-of-sample R², Clark–West, date-clustered loss comparison),
+`registry.py` (frozen models, append-only time-stamped prediction log). Three new MCP
+tools. Measured: the best of 50 noise strategies passes PSR > 0.95 90% of the time and
+DSR > 0.95 0.5% of the time; SPA size 4.3% (iid), 5.3% (AR 0.1 returns), 11.5% (AR 0.3).
+
+Fixes: an applied publication lag no longer blocks the verdict; a FAIL verdict lists
+only failures; the pre-event drift check fires only on drift distinguishable from zero
+(placebo false alarms 35% → 2.5%).
 
 ### v4
 
@@ -267,6 +376,6 @@ constituent history.
 
 ### Not implemented yet
 
-P&L, transaction costs and Sharpe (planned as a module that reports deflated, cost-
-adjusted figures only); lead-lag and macro-link tests; probability and return-forecast
-scoring for trained models; bar-level intraday inference; a user-facing evidence card.
+Lead-lag and macro-link tests; bar-level intraday inference; market impact and
+capacity; a user-facing evidence card. (P&L with costs, deflated Sharpe, overfitting
+tests, forecast scoring and forward testing arrived in v5: see `certify`.)

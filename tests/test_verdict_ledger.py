@@ -91,3 +91,27 @@ def test_review_drops_early_finding_once_family_grows(tmp_path):
                    verdict={"tier": "not_supported", "family_size": 2})
     rev = led.family_review("x")
     assert rev.loc[0, "tier"] == "supported" and not rev.loc[0, "holds_now"]   # 0.01*10 > .05
+
+
+def test_data_failure_lists_only_failures_and_keeps_warnings_as_caveats():
+    v = make_verdict(result(), family_size=1, data_status="FAIL", data_issues=["duplicates"],
+                     data_warnings=["survivorship"])
+    assert v["tier"] == "not_supported"
+    assert "survivorship" not in v["reasons"][0] and "survivorship" in v["caveats"]
+
+
+def test_insignificant_pre_drift_does_not_block():
+    r = {"test": "event_reaction", "window": [1, 5], "n_used": 100, "consistency": 1.0,
+         "inference": {"estimate": .01, "ci_low": .005, "ci_high": .015, "p_value": 1e-4,
+                       "significant": True, "notes": []},
+         "effect": {"mean_effect": .01, "pre_event_effect": .008,
+                    "pre_event_significant": False}}
+    assert make_verdict(r, family_size=1)["tier"] == "supported"
+    r["effect"]["pre_event_significant"] = True
+    assert make_verdict(r, family_size=1)["tier"] == "weak"
+
+
+def test_summary_has_no_double_full_stop():
+    v = make_verdict(result(notes=["only 9.0 effective blocks; the bootstrap interval is "
+                                   "unreliable. Use more dates."]), family_size=1)
+    assert v["tier"] == "weak" and ".." not in v["summary"]

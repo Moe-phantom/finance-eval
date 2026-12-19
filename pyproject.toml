@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "finance-eval"
-version = "0.4.0"
+version = "0.5.0"
 description = "Hypothesis-testing and leakage-audit harness for the Mantis finance vertical"
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas", "scipy", "scikit-learn"]

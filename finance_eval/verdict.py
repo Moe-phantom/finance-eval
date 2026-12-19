@@ -32,8 +32,13 @@ PLAUSIBILITY = {
 
 def make_verdict(result: dict, *, family_size: int, alpha: float = 0.05,
                  min_consistency: float = 0.6, data_status: str | None = None,
-                 data_issues: list | None = None) -> dict:
-    """family_size: tests on this outcome data INCLUDING this one (>= 1)."""
+                 data_issues: list | None = None,
+                 data_warnings: list | None = None) -> dict:
+    """family_size: tests on this outcome data INCLUDING this one (>= 1).
+
+    data_issues   : the checks behind data_status (failures when it is FAIL).
+    data_warnings : warnings to report as caveats alongside a FAIL.
+    """
     m = max(int(family_size), 1)
     inf = result["inference"]
     alpha_adj = alpha / m
@@ -49,6 +54,7 @@ def make_verdict(result: dict, *, family_size: int, alpha: float = 0.05,
                         "); no result on it can be reported")
     elif data_status == "WARN" and data_issues:
         caveats.extend(data_issues)
+    caveats.extend(w for w in (data_warnings or []) if w not in caveats)
 
     if nominal and not adjusted:
         blockers.append(f"does not clear the multiple-testing bar: p={p:.4g} > "
@@ -69,7 +75,11 @@ def make_verdict(result: dict, *, family_size: int, alpha: float = 0.05,
     if result.get("test") == "event_reaction":
         pre = result["effect"].get("pre_event_effect")
         mean = result["effect"]["mean_effect"]
-        if pre is not None and pre == pre and mean and pre * mean > 0 and abs(pre) >= 0.5 * abs(mean):
+        # only a pre-event drift that is itself distinguishable from zero counts;
+        # without that test (too few dates) fall back to the size rule alone
+        pre_sig = result["effect"].get("pre_event_significant")
+        if (pre is not None and pre == pre and mean and pre * mean > 0
+                and abs(pre) >= 0.5 * abs(mean) and pre_sig is not False):
             blockers.append(f"returns move before the event ({pre:+.4f}, vs {mean:+.4f} "
                             "after): anticipation, leakage or mis-dated events")
 
@@ -124,7 +134,7 @@ def _summary(result, tier, m, alpha_adj, blockers) -> str:
             f"bar p < {alpha_adj:.2g}.")
     why = ""
     if tier != "supported" and blockers:
-        why = " Held back: " + blockers[0] + "."
+        why = " Held back: " + blockers[0].rstrip(".") + "."
     elif tier == "not_supported":
         why = " Not distinguishable from no effect."
     return f"{head}: {what}{cons_txt}.{why}{tail}"

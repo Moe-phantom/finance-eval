@@ -63,6 +63,23 @@ def _orient(direction) -> int | None:
     raise ValueError("direction must be +1/'positive', -1/'negative' or None")
 
 
+def _pre_event_significant(codes, pre, pre_window, n_boot, alpha, seed, robust_groups):
+    """Is the pre-event drift distinguishable from zero (both tests, either side)?
+
+    None when too few event dates have a usable pre-event window to tell.
+    """
+    ok = np.isfinite(pre)
+    if not ok.any():
+        return None
+    c = np.searchsorted(np.unique(codes[ok]), codes[ok])
+    if c.max() + 1 < 20:
+        return None
+    t = dependent_mean_test(c, pre[ok], horizon=int(pre_window[1]) - int(pre_window[0]) + 1,
+                            n_boot=n_boot, alpha=alpha, seed=seed + 1,
+                            robust_groups=robust_groups)
+    return bool(t["significant_positive"] or t["significant_negative"])
+
+
 def _inference_block(t: dict, sign: int | None) -> dict:
     """Map dependent_mean_test output onto the shared result schema."""
     p_pos = t["robust_p_one_sided"]
@@ -418,6 +435,7 @@ def event_reaction_test(dates, groups, returns, event_dates, event_groups=None, 
         notes.append(f"events cluster on dates (up to {int(per_events.max())} per date); "
                      "inference is by event date, so clustered events count once per date")
     inf["notes"] = notes
+    pre_sig = _pre_event_significant(codes, pre, pre_window, n_boot, alpha, seed, robust_groups)
     return {
         **base,
         "metric": "mean abnormal window return vs matched control dates",
@@ -426,6 +444,7 @@ def event_reaction_test(dates, groups, returns, event_dates, event_groups=None, 
                    "mean_event_window_return": float(np.mean(raw_car)),
                    "mean_control_window_return": float(np.mean(ctrl_car)),
                    "pre_event_effect": float(np.nanmean(pre)) if np.isfinite(pre).any() else float("nan"),
+                   "pre_event_significant": pre_sig,
                    "share_events_in_direction": float(
                        (np.asarray(effects) * (sign or np.sign(np.mean(effects)) or 1) > 0).mean())},
         "consistency": _signed_consistency(t["group_means"], sign if sign is not None else
