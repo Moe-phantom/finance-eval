@@ -30,6 +30,8 @@ import pandas as pd
 
 from .core import _date_block_indices, optimal_block_length
 
+__all__ = ["pbo", "spa_test"]
+
 
 def _as_matrix(variant_returns) -> tuple[np.ndarray, list]:
     if isinstance(variant_returns, pd.DataFrame):

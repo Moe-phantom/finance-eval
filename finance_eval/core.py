@@ -7,8 +7,9 @@ WHAT THIS DOES
 
 WHAT THIS DOES NOT DO
     See KNOWN_LIMITATIONS at the bottom of this file. Read it before quoting
-    any number produced here. This harness cannot establish that a model has
-    economic value, and passing its checks does not mean a pipeline is clean.
+    any number produced here. This module cannot establish that a model has
+    economic value (finance_eval.certify grades that), and passing its checks
+    does not mean a pipeline is clean.
 
 v2 changes
     Tier A  correctness: panel-safe returns, sorted input, panel-safe level
@@ -1081,12 +1082,14 @@ This harness does NOT check, and passing it does NOT establish:
       does not fully reproduce the dependence structure
     - the level and plausible-edge checks are HEURISTICS, not tests
 
-  Economic value
-    - no transaction costs, spread, slippage, market impact, turnover,
-      borrowing or financing costs
-    - no PnL, Sharpe, Sortino, drawdown, or benchmark-relative return
-    - a statistically detectable directional edge can still lose money
+  Economic value (this module)
+    - no transaction costs, PnL, Sharpe or drawdown here: a statistically
+      detectable directional edge can still lose money
 
-This tool exists to stop an accuracy figure being reported without a
-baseline. It cannot show that a model has alpha.
+This module exists to stop an accuracy figure being reported without a
+baseline. Whether a model has alpha is graded by finance_eval.certify:
+net-of-cost Deflated Sharpe, factor alpha, robustness, overfitting across
+variants, and a registered forward test. Even its top level,
+forward_confirmed, is evidence, not proof; it still ignores market impact,
+borrow costs and capacity, and trials it is not told about.
 """

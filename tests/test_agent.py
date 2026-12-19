@@ -99,7 +99,8 @@ def test_mcp_server_lists_and_calls_tools(files, tmp_path, monkeypatch):
     async def go():
         tools = {t.name for t in await mcp_server.mcp.list_tools()}
         assert tools == {"check_dataset", "test_signal_hypothesis",
-                         "test_event_hypothesis", "review_hypothesis_family"}
+                         "test_event_hypothesis", "review_hypothesis_family",
+                         "certify_model", "register_model", "log_predictions"}
         res = await mcp_server.mcp.call_tool("test_signal_hypothesis", {
             "path": "panel.csv", "hypothesis": "good predicts", "signal_col": "good_signal",
             "direction": "positive"})
@@ -149,3 +150,77 @@ def test_publication_lag_not_applied_still_blocks(lagged):
     assert out["data_check"]["status"] == "FAIL"
     assert out["verdict"]["tier"] == "not_supported"
     assert "data failed checks" in out["verdict"]["reasons"][0]
+
+
+# ---------------------------------------------------------------- certification
+from datetime import datetime, timezone  # noqa: E402
+
+from finance_eval.registry import Registry  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def model_panel(tmp_path_factory):
+    """1,300 days x 30 stocks; a persistent model score that genuinely predicts."""
+    rng = np.random.default_rng(11)
+    n, k = 1300, 30
+    days = pd.bdate_range("2021-01-04", periods=n)
+    e = rng.normal(size=(n, k))
+    sig = e.copy()
+    for t in range(1, n):
+        sig[t] = 0.97 * sig[t - 1] + np.sqrt(1 - .97 ** 2) * e[t]
+    R = rng.normal(0, .008, (n, 1)) + rng.normal(0, .015, (n, k))
+    R[1:] += 0.001 * sig[:-1]
+    df = pd.DataFrame({"date": np.repeat(days, k), "ticker": np.tile([f"S{j}" for j in range(k)], n),
+                       "close": (50 * np.exp(np.cumsum(R, 0))).ravel(), "score": sig.ravel(),
+                       "noise": rng.normal(size=n * k)})
+    path = tmp_path_factory.mktemp("model") / "model.csv"
+    df.to_csv(path, index=False)
+    return path, df, days
+
+
+def test_certify_backtest_only(model_panel, tmp_path):
+    path, df, days = model_panel
+    out = agent.certify(path, prediction_col="score", ledger=str(tmp_path / "l.sqlite"),
+                        n_boot=300)
+    assert out["status"] == "ok", out
+    c = out["certification"]
+    assert c["level"] == "backtest_validated", c["blockers"]
+    assert out["test_id"] is not None
+    json.dumps(out)
+    bad = agent.certify(path, prediction_col="noise", n_boot=300)
+    assert bad["certification"]["level"] == "not_established"
+
+
+def test_certify_with_registered_forward_record(model_panel, tmp_path):
+    path, df, days = model_panel
+    reg = Registry(str(tmp_path / "r.sqlite"))
+    cut = days[1000]
+    reg_day = days[999]
+    blob = b"frozen model weights"
+    mid = reg.register("score-model", artifact=blob,
+                       _now=datetime(reg_day.year, reg_day.month, reg_day.day, 22,
+                                     tzinfo=timezone.utc))
+    fwd = df[df["date"] >= cut]
+    for day, rows in fwd.groupby("date"):
+        reg.log_predictions(mid, rows["date"], rows["ticker"], rows["score"],
+                            _now=datetime(day.year, day.month, day.day, 21, tzinfo=timezone.utc))
+    out = agent.certify(path, prediction_col="score", registry=reg, model_id=mid,
+                        artifact=blob, n_boot=300)
+    c = out["certification"]
+    assert out["registry"]["artifact_verified"] is True
+    assert c["level"] == "forward_confirmed", c["blockers"]
+    assert c["pillars"]["forward"]["n_periods"] >= 290
+    assert c["pillars"]["economic"]["last_date"] < str(cut.date())
+    changed = agent.certify(path, prediction_col="score", registry=reg, model_id=mid,
+                            artifact=b"retrained weights", n_boot=300)
+    assert changed["certification"]["level"] == "backtest_validated"
+    assert "registered hash" in changed["certification"]["warnings"][0]
+
+
+def test_register_and_log_through_agent(model_panel, tmp_path):
+    path, df, days = model_panel
+    led = str(tmp_path / "r.sqlite")
+    m = agent.register_model(led, "m1", spec={"lookback": 20}, kind="signal")
+    assert m["status"] == "ok" and m["spec"] == {"lookback": 20}
+    out = agent.log_predictions(led, m["id"], path, prediction_col="score")
+    assert out["stored"] == len(df) and out["late"] == len(df)    # all in the past

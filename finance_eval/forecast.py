@@ -25,6 +25,8 @@ import pandas as pd
 
 from .core import _check_lengths, _clean_dates, dependent_mean_test
 
+__all__ = ["probability_scores", "return_forecast_scores", "loss_comparison"]
+
 
 def _codes(dates, market_tz=None):
     d = _clean_dates(dates, market_tz=market_tz)

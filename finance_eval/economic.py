@@ -27,6 +27,10 @@ from scipy import stats
 
 from .core import _check_lengths, _clean_dates
 
+__all__ = ["backtest", "signal_weights", "sharpe_stats", "expected_max_sharpe",
+           "effective_n", "factor_alpha", "panel_factors", "newey_west_ols",
+           "periods_per_year", "max_drawdown"]
+
 EULER_GAMMA = 0.5772156649015329
 DEFAULT_COSTS_BPS = (0.0, 5.0, 10.0, 25.0, 50.0)
 

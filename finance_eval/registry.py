@@ -32,6 +32,8 @@ import pandas as pd
 
 from .core import _check_lengths, _clean_dates
 
+__all__ = ["Registry"]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS models (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
