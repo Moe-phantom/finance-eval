@@ -126,20 +126,20 @@ Monte Carlo, `review/calibration_certify.py` (1,000 days × 30 stocks, persisten
 
 | Scenario | statistical_edge | backtest_validated | forward_confirmed |
 |---|---|---|---|
-| Worthless signal | 0.00 | 0.00 | 0.00 |
-| Best of 20 worthless signals, others hidden | 0.15 | 0.00 | 0.00 |
-| Best of 20 worthless signals, all 20 declared | 0.02 | 0.00 | 0.00 |
-| Weak real signal (β = 0.0004) | 0.78 | 0.13 | 0.00 |
-| Real signal (β = 0.0008) | 1.00 | 1.00 | 0.00 |
-| Real signal, edge persists, 250 forward days | 1.00 | 1.00 | 0.61 |
+| Worthless signal | 0.005 | 0.00 | 0.00 |
+| Best of 20 worthless signals, others hidden | 0.125 | 0.00 | 0.00 |
+| Best of 20 worthless signals, all 20 declared | 0.015 | 0.00 | 0.00 |
+| Weak real signal (β = 0.0004) | 0.775 | 0.15 | 0.00 |
+| Real signal (β = 0.0008) | 0.995 | 0.995 | 0.00 |
+| Real signal, edge persists, 250 forward days | 1.00 | 1.00 | 0.63 |
 | Real signal, edge stops at registration | 1.00 | 1.00 | 0.00 |
 
-(100 runs per scenario.)
+(200 runs per scenario. Forward rows: the forward pillar is evaluated only in those two scenarios.)
 
 Worthless models never reach `backtest_validated`. A real edge that stops at registration
 never reaches `forward_confirmed`. Selection is the weak spot: when the best of 20
 worthless models is certified **without declaring the other 19**, it reaches
-`statistical_edge` 15% of the time; declared, 2%. Trials the tool is not told about
+`statistical_edge` 12.5% of the time; declared, 1.5%. Trials the tool is not told about
 cannot be corrected for, which is why the forward test exists.
 
 ## Verdict tiers
