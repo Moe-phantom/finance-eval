@@ -238,6 +238,7 @@ See `KNOWN_LIMITATIONS` in `finance_eval/core.py` for the full list.
 | `finance_eval/walkforward.py` | Walk-forward folds and evaluation |
 | `finance_eval/core.py` | Splits, inference, model audit (the original harness) |
 | `tests/` | pytest suite; `pytest -m "not slow"` skips the Monte Carlo tests |
+| `selftest/` | Self-test on real prices and outside models; how to red-team outside agents over MCP |
 | `review/` | Scripts behind every number in `REVIEW_FINDINGS.md` and the calibration tables |
 | `REVIEW_FINDINGS.md` | The review that started v4 |
 | `demo_*.py`, `verify_v3.py` | Demonstrations of the original harness |
